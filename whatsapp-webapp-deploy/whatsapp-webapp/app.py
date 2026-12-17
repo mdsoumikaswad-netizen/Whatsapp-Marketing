@@ -1,3 +1,6 @@
+import asyncio, logging
+from contextlib import asynccontextmanager
+from datetime import timedelta
 import csv, io, os, re, secrets, sqlite3, time, hmac
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -16,7 +19,28 @@ APP_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 SECRET=os.getenv('SESSION_SECRET','')
 if not APP_PASSWORD or not SECRET or len(SECRET)<32:
     raise RuntimeError('Set ADMIN_PASSWORD and SESSION_SECRET (32+ characters) in environment')
-app=FastAPI(title='WhatsApp Campaign Studio',docs_url=None,redoc_url=None)
+@asynccontextmanager
+async def lifespan(app):
+    stop = asyncio.Event()
+    async def worker():
+        while not stop.is_set():
+            try:
+                delay = await asyncio.to_thread(process_message)
+            except Exception:
+                logging.exception('Campaign worker error')
+                delay = 5
+            try:
+                await asyncio.wait_for(stop.wait(), delay)
+            except TimeoutError:
+                pass
+    task = asyncio.create_task(worker())
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+app=FastAPI(title='WhatsApp Campaign Studio',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 app.add_middleware(SessionMiddleware,secret_key=SECRET,https_only=os.getenv('COOKIE_SECURE','true').lower()=='true',same_site='lax',max_age=3600*8)
 templates=Jinja2Templates(directory=str(BASE/'templates'))
 app.mount('/static',StaticFiles(directory=str(BASE/'static')),name='static')
@@ -34,7 +58,10 @@ with db() as c:
     c.executescript('''CREATE TABLE IF NOT EXISTS contacts(id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL UNIQUE, consent_at TEXT NOT NULL, consent_source TEXT NOT NULL, opted_in INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, name TEXT NOT NULL, template_name TEXT NOT NULL, language TEXT NOT NULL, variable_name TEXT NOT NULL, created_at TEXT NOT NULL, dry_run INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL, contact_id INTEGER NOT NULL, status TEXT NOT NULL, message_id TEXT, details TEXT, sent_at TEXT NOT NULL, UNIQUE(campaign_id,contact_id));
-    CREATE INDEX IF NOT EXISTS idx_messages_mid ON messages(message_id);''')
+    CREATE INDEX IF NOT EXISTS idx_messages_mid ON messages(message_id);
+    CREATE INDEX IF NOT EXISTS idx_queue ON messages(status,id);
+    CREATE TABLE IF NOT EXISTS submissions(token TEXT PRIMARY KEY, campaign_id INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS suppressions(phone TEXT PRIMARY KEY);''')
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def clean_phone(v):
@@ -54,9 +81,9 @@ def view(request, notice=''):
     require(request)
     with db() as c:
         contacts=c.execute('SELECT * FROM contacts ORDER BY id DESC LIMIT 300').fetchall()
-        campaigns=c.execute('''SELECT a.*,count(m.id) total, sum(CASE WHEN m.status='accepted' THEN 1 ELSE 0 END) accepted, sum(CASE WHEN m.status='failed' THEN 1 ELSE 0 END) failed FROM campaigns a LEFT JOIN messages m ON a.id=m.campaign_id GROUP BY a.id ORDER BY a.id DESC LIMIT 30''').fetchall()
+        campaigns=c.execute('''SELECT a.*,count(m.id) total, sum(CASE WHEN m.status IN ('queued','sending') THEN 1 ELSE 0 END) queued, sum(CASE WHEN m.status IN ('delivered','read') THEN 1 ELSE 0 END) delivered, sum(CASE WHEN m.status='failed' THEN 1 ELSE 0 END) failed FROM campaigns a LEFT JOIN messages m ON a.id=m.campaign_id GROUP BY a.id ORDER BY a.id DESC LIMIT 30''').fetchall()
         count=c.execute('SELECT count(*) n FROM contacts WHERE opted_in=1').fetchone()['n']
-    return page(request,'dashboard.html',contacts=contacts,campaigns=campaigns,count=count,notice=notice,csrf_token=request.session['csrf'])
+    return page(request,'dashboard.html',contacts=contacts,campaigns=campaigns,count=count,notice=notice,submission=secrets.token_hex(16),configured=configured(),csrf_token=request.session['csrf'])
 
 @app.get('/health')
 def health(): return {'status':'ok'}
@@ -81,52 +108,160 @@ async def import_contacts(request:Request,upload:UploadFile=File(...),csrf_token
     if len(raw)>2_000_000: raise HTTPException(400,'CSV exceeds 2 MB')
     try: rows=list(csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))))
     except Exception: raise HTTPException(400,'Invalid UTF-8 CSV')
-    if not rows or not {'name','phone','consent_at','consent_source'}.issubset(rows[0]): raise HTTPException(400,'Required headers: name,phone,consent_at,consent_source')
+    if not rows or not {'name','phone','consent_at','consent_source','opted_in'}.issubset(rows[0]): raise HTTPException(400,'Required headers: name,phone,consent_at,consent_source,opted_in')
+    if len(rows)>5000: raise HTTPException(400,'Maximum 5,000 contacts per file')
     added=0;skipped=0
     with db() as c:
         for row in rows[:5000]:
             try:
                 phone=clean_phone(row['phone']);name=row['name'].strip()[:100];date=row['consent_at'].strip();source=row['consent_source'].strip()[:200]
                 if not (name and date and source): raise ValueError()
-                datetime.fromisoformat(date.replace('Z','+00:00'))
-                if str(row.get('opted_in','yes')).strip().lower() not in ('yes','true','1'): raise ValueError()
+                consent=datetime.fromisoformat(date.replace('Z','+00:00'))
+                if consent.tzinfo is None or consent>datetime.now(timezone.utc): raise ValueError()
+                if c.execute('SELECT 1 FROM suppressions WHERE phone=?',(phone,)).fetchone(): raise ValueError()
+                if str(row.get('opted_in','')).strip().lower() not in ('yes','true','1'): raise ValueError()
                 cur=c.execute('INSERT OR IGNORE INTO contacts(name,phone,consent_at,consent_source,created_at) VALUES(?,?,?,?,?)',(name,phone,date,source,now()))
                 added+=cur.rowcount
-            except (ValueError,TypeError,KeyError): skipped+=1
+                skipped+=1-cur.rowcount
+            except (ValueError,TypeError,KeyError,AttributeError): skipped+=1
     return redirect(f'/?notice=Imported+{added}+contacts%3B+skipped+{skipped}+invalid+or+duplicate+rows')
 @app.post('/contacts/optout')
 def optout(request:Request,contact_id:int=Form(...),csrf_token:str=Form(...)):
     require(request);csrf(request,csrf_token)
     with db() as c:c.execute('UPDATE contacts SET opted_in=0 WHERE id=?',(contact_id,))
     return redirect('/?notice=Contact+unsubscribed')
+def configured():
+    return all(os.getenv(key) for key in (
+        'WHATSAPP_ACCESS_TOKEN','WHATSAPP_PHONE_NUMBER_ID','WHATSAPP_BUSINESS_ACCOUNT_ID',
+        'WHATSAPP_VERIFY_TOKEN','META_APP_SECRET',
+    ))
+
+
+def graph_url(path):
+    return f"https://graph.facebook.com/{os.getenv('WHATSAPP_API_VERSION','v23.0')}/{path}"
+
+
+def graph_headers():
+    return {'Authorization': 'Bearer '+os.environ['WHATSAPP_ACCESS_TOKEN']}
+
+
+def template_catalog():
+    if not configured():
+        raise HTTPException(503,'Connect your WhatsApp Business account to load templates.')
+    url = graph_url(os.environ['WHATSAPP_BUSINESS_ACCOUNT_ID']+'/message_templates')
+    params = {'fields':'name,language,category,status,components','limit':100}
+    options = {}
+    try:
+        while True:
+            response = requests.get(url,params=params,headers=graph_headers(),timeout=8)
+            response.raise_for_status()
+            data = response.json()
+            for item in data['data']:
+                if item['status']!='APPROVED' or item['category']!='MARKETING':
+                    continue
+                parts = item['components']
+                if any(part['type'] not in ('BODY','FOOTER') for part in parts):
+                    continue
+                body = next((part.get('text','') for part in parts if part['type']=='BODY'),'')
+                variables = set(re.findall(r'\{\{([^{}]+)\}\}',body))
+                if body and variables in (set(), {'1'}):
+                    name, language = item['name'], item['language']
+                    options[f'{name}|{language}'] = dict(name=name, language=language, body=body,
+                                                        variable='name' if variables else 'none')
+            paging = data.get('paging',{})
+            after = paging.get('cursors',{}).get('after')
+            if not paging.get('next') or not after or after==params.get('after'):
+                break
+            params['after'] = after
+    except (requests.RequestException,ValueError,TypeError,KeyError):
+        raise HTTPException(502,'Meta could not load approved templates. Check the account connection.')
+    return options
+
+
+@app.get('/templates')
+def list_templates(request: Request):
+    require(request)
+    return template_catalog()
+
+
 @app.post('/campaigns/send')
-def send(request:Request,name:str=Form(...),template_name:str=Form(...),language:str=Form('en'),variable_name:str=Form('name'),dry_run:str=Form('yes'),csrf_token:str=Form(...)):
-    require(request);csrf(request,csrf_token)
-    if not re.fullmatch(r'[a-z0-9_]{1,512}',template_name):raise HTTPException(400,'Invalid template name')
-    if not re.fullmatch(r'[a-z]{2,3}(?:_[A-Z]{2})?',language):raise HTTPException(400,'Invalid language code')
-    if variable_name not in ('name','none'):raise HTTPException(400,'Invalid variable selection')
-    dry=dry_run=='yes'
-    token=os.getenv('WHATSAPP_ACCESS_TOKEN','');phone_id=os.getenv('WHATSAPP_PHONE_NUMBER_ID','')
-    if not dry and (not token or not phone_id):raise HTTPException(400,'WhatsApp API credentials not configured')
+def send(request:Request,name:str=Form(...),template:str=Form(...),dry_run:str=Form('yes'),
+         confirm_live:bool=Form(False),submission:str=Form(...),csrf_token:str=Form(...)):
+    require(request)
+    csrf(request,csrf_token)
+    if not name.strip() or len(name)>100 or not re.fullmatch(r'[a-f0-9]{32}',submission):
+        raise HTTPException(400,'Invalid campaign name or submission')
+    if dry_run not in ('yes','no') or (dry_run=='no' and not confirm_live):
+        raise HTTPException(400,'Confirm the live campaign first')
+    dry = dry_run=='yes'
     with db() as c:
-        contacts=c.execute('SELECT * FROM contacts WHERE opted_in=1 ORDER BY id LIMIT 50').fetchall()
-        cur=c.execute('INSERT INTO campaigns(name,template_name,language,variable_name,created_at,dry_run) VALUES(?,?,?,?,?,?)',(name[:100],template_name,language,variable_name,now(),int(dry)))
-        campaign_id=cur.lastrowid
-        for contact in contacts:
-            payload={'messaging_product':'whatsapp','to':contact['phone'],'type':'template','template':{'name':template_name,'language':{'code':language}}}
-            if variable_name=='name':payload['template']['components']=[{'type':'body','parameters':[{'type':'text','text':contact['name']}]}]
-            status='simulated' if dry else 'failed';mid=None;details='Dry run; no message submitted' if dry else ''
-            if not dry:
-                try:
-                    resp=requests.post(f"https://graph.facebook.com/{os.getenv('WHATSAPP_API_VERSION','v23.0')}/{phone_id}/messages",headers={'Authorization':f'Bearer {token}'},json=payload,timeout=15)
-                    data=resp.json()
-                    if resp.ok and data.get('messages'):
-                        status='accepted';mid=data['messages'][0].get('id');details='Accepted by Meta; not proof of delivery'
-                    else: details=str(data.get('error',{}).get('message','API error'))[:300]
-                except requests.RequestException as e: details=str(e)[:300]
-                time.sleep(0.12)
-            c.execute('INSERT INTO messages(campaign_id,contact_id,status,message_id,details,sent_at) VALUES(?,?,?,?,?,?)',(campaign_id,contact['id'],status,mid,details,now()))
-    return redirect(f'/?notice=Campaign+created%3B+processed+{len(contacts)}+opted-in+contacts')
+        existing = c.execute('SELECT campaign_id FROM submissions WHERE token=?',(submission,)).fetchone()
+    if existing:
+        return redirect(f"/campaigns/{existing['campaign_id']}")
+    selected = dict(name='sample',language='en',variable='none') if dry and template=='preview' else template_catalog().get(template)
+    if not selected:
+        raise HTTPException(400,'Select an approved template')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        existing = c.execute('SELECT campaign_id FROM submissions WHERE token=?',(submission,)).fetchone()
+        if existing:
+            return redirect(f"/campaigns/{existing['campaign_id']}")
+        cursor = c.execute(
+            'INSERT INTO campaigns(name,template_name,language,variable_name,created_at,dry_run) VALUES(?,?,?,?,?,?)',
+            (name.strip(),selected['name'],selected['language'],selected['variable'],now(),int(dry)),
+        )
+        campaign_id = cursor.lastrowid
+        c.execute('INSERT INTO submissions VALUES(?,?)',(submission,campaign_id))
+        c.execute("""INSERT INTO messages(campaign_id,contact_id,status,sent_at)
+                     SELECT ?,id,?,? FROM contacts WHERE opted_in=1 ORDER BY id""",
+                  (campaign_id,'simulated' if dry else 'queued',now()))
+    return redirect(f'/campaigns/{campaign_id}')
+
+
+def process_message():
+    if not configured():
+        return 5
+    cutoff = (datetime.now(timezone.utc)-timedelta(minutes=5)).isoformat(timespec='seconds')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        c.execute("""UPDATE messages SET status='unknown',details='Interrupted. Check Meta before resending.'
+                     WHERE status='sending' AND sent_at<?""",(cutoff,))
+        row = c.execute("""SELECT m.id,c.phone,c.name,c.opted_in,a.template_name,a.language,a.variable_name
+                           FROM messages m JOIN contacts c ON c.id=m.contact_id JOIN campaigns a ON a.id=m.campaign_id
+                           WHERE m.status='queued' ORDER BY m.id LIMIT 1""").fetchone()
+        if not row:
+            return 2
+        if not row['opted_in']:
+            c.execute("UPDATE messages SET status='skipped',details='Contact opted out' WHERE id=?",(row['id'],))
+            return 0
+        c.execute("UPDATE messages SET status='sending',sent_at=? WHERE id=?",(now(),row['id']))
+    template = {'name':row['template_name'],'language':{'code':row['language']}}
+    if row['variable_name']=='name':
+        template['components'] = [{'type':'body','parameters':[{'type':'text','text':row['name']}]}]
+    payload = {'messaging_product':'whatsapp','to':row['phone'],'type':'template','template':template,
+               'biz_opaque_callback_data':f"everyflow:{row['id']}"}
+    status, mid, details, delay = 'unknown', None, 'Check Meta before resending.', 0.2
+    try:
+        response = requests.post(graph_url(os.environ['WHATSAPP_PHONE_NUMBER_ID']+'/messages'),
+                                 headers=graph_headers(),json=payload,timeout=(4,15))
+        data = response.json()
+        if response.ok and data.get('messages'):
+            mid = data['messages'][0].get('id')
+            if mid:
+                status, details = 'accepted','Accepted by Meta'
+        elif 400<=response.status_code<500:
+            code = data.get('error',{}).get('code',response.status_code)
+            status, details = 'failed', f'Meta rejected the message (code {code}).'
+            if response.status_code==429 or code in (4,17,130429,131056):
+                delay = 20
+    except (requests.RequestException,ValueError,TypeError,AttributeError):
+        pass
+    with db() as c:
+        c.execute("UPDATE messages SET status=?,message_id=?,details=? WHERE id=? AND status='sending'",
+                  (status,mid,details,row['id']))
+    return delay
+
+
 @app.get('/campaigns/{campaign_id}',response_class=HTMLResponse)
 def campaign_detail(campaign_id:int,request:Request):
     require(request)
@@ -134,7 +269,8 @@ def campaign_detail(campaign_id:int,request:Request):
         campaign=c.execute('SELECT * FROM campaigns WHERE id=?',(campaign_id,)).fetchone()
         if not campaign:raise HTTPException(404)
         logs=c.execute('SELECT m.*,c.name,c.phone FROM messages m JOIN contacts c ON c.id=m.contact_id WHERE m.campaign_id=? ORDER BY m.id',(campaign_id,)).fetchall()
-    return page(request,'campaign.html',campaign=campaign,logs=logs)
+    return page(request,'campaign.html',campaign=campaign,logs=logs,
+                pending=any(m['status'] in ('queued','sending') for m in logs))
 @app.get('/webhook')
 def webhook_verify(request:Request):
     p=request.query_params
@@ -157,12 +293,23 @@ async def webhook_receive(request:Request):
         for entry in data.get('entry',[]):
             for change in entry.get('changes',[]):
                 value=change.get('value',{})
+                if value.get('metadata',{}).get('phone_number_id') != os.getenv('WHATSAPP_PHONE_NUMBER_ID'):
+                    continue
                 for s in value.get('statuses',[]):
                     if s.get('id') and s.get('status') in ('sent','delivered','read','failed'):
-                        c.execute('UPDATE messages SET status=?,details=? WHERE message_id=?',(s['status'],str(s.get('errors',''))[:300],s['id']))
+                        callback = re.fullmatch(r'everyflow:(\d+)',s.get('biz_opaque_callback_data') or '')
+                        c.execute("""UPDATE messages SET status=?,details=?,message_id=?
+                            WHERE (message_id=? OR (id=? AND message_id IS NULL AND status IN ('sending','unknown')))
+                            AND CASE status WHEN 'read' THEN 4 WHEN 'delivered' THEN 3 WHEN 'failed' THEN 2 WHEN 'sent' THEN 1 ELSE 0 END
+                            <= CASE ? WHEN 'read' THEN 4 WHEN 'delivered' THEN 3 WHEN 'failed' THEN 2 ELSE 1 END""",
+                            (s['status'],str(s.get('errors',''))[:300],s['id'],s['id'],
+                             callback.group(1) if callback else None,s['status']))
                 for m in value.get('messages',[]):
-                    body=(m.get('text') or {}).get('body','').strip().lower()
+                    body = ((m.get('text') or {}).get('body') or (m.get('button') or {}).get('text') or '').strip().casefold().rstrip('.!।')
                     if re.fullmatch(r'(stop|unsubscribe|opt out|cancel|বন্ধ)',body):
-                        try:c.execute('UPDATE contacts SET opted_in=0 WHERE phone=?',(clean_phone(m.get('from')),))
+                        try:
+                            phone=clean_phone(m.get('from'))
+                            c.execute('INSERT OR IGNORE INTO suppressions VALUES(?)',(phone,))
+                            c.execute('UPDATE contacts SET opted_in=0 WHERE phone=?',(phone,))
                         except ValueError:pass
     return JSONResponse({'ok':True})

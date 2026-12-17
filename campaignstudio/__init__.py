@@ -37,7 +37,7 @@ def create_app(test_config=None):
     if test_config:
         app.config.update(test_config)
 
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, stream=__import__("sys").stderr, force=True)
     dbm.init_db()
     app.teardown_appcontext(dbm.close_db)
 
@@ -62,6 +62,9 @@ def create_app(test_config=None):
         return resp
 
     app.jinja_env.filters["local"] = to_local
+
+    from . import watchdog
+    watchdog.install(app)
 
     from .views import bp
     app.register_blueprint(bp)

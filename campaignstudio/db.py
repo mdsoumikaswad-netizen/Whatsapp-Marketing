@@ -113,17 +113,18 @@ def db_path():
 def connect():
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
+    conn = sqlite3.connect(path, timeout=15, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=30000")
     return conn
 
 
 def init_db():
     conn = connect()
     try:
+        mode = os.environ.get("SQLITE_JOURNAL_MODE", "WAL").upper()
+        if mode in ("WAL", "DELETE", "TRUNCATE"):
+            conn.execute(f"PRAGMA journal_mode={mode}")
         conn.executescript(SCHEMA)
         conn.commit()
     finally:

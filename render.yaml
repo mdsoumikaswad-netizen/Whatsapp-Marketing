@@ -1,9 +1,15 @@
 # One-click deploy on Render: https://render.com/deploy?repo=https://github.com/mdsoumikaswad-netizen/Whatsapp-Marketing
+#
+# TESTING SETUP (free plan). Limits of the free plan:
+#   - the app sleeps after ~15 minutes without visitors (first visit then takes ~1 minute);
+#     while asleep, scheduled campaigns do not fire;
+#   - no persistent disk: contacts, campaigns and logins are erased whenever the app restarts or redeploys.
+# For real use, change `plan: free` to `plan: starter` and uncomment the disk block below.
 services:
   - type: web
     name: campaign-studio
     runtime: python
-    plan: starter            # always-on; needed so scheduled campaigns fire and the disk can be attached
+    plan: free
     region: singapore
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn -c gunicorn.conf.py wsgi:app
@@ -14,11 +20,11 @@ services:
         value: 3.12.7
       - key: SECRET_KEY
         generateValue: true
-      - key: DATABASE_PATH
-        value: /var/data/campaigns.db
       - key: COOKIE_SECURE
         value: "true"
-    disk:
-      name: campaign-data
-      mountPath: /var/data
-      sizeGB: 1
+      # - key: DATABASE_PATH       # uncomment together with the disk block (paid plan)
+      #   value: /var/data/campaigns.db
+    # disk:
+    #   name: campaign-data
+    #   mountPath: /var/data
+    #   sizeGB: 1

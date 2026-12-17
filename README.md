@@ -22,10 +22,9 @@ Send WhatsApp marketing messages to your customers from a simple web dashboard. 
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/mdsoumikaswad-netizen/Whatsapp-Marketing)
 
-Click the button, sign in to Render and press **Apply**. It creates:
+Click the button, sign in to Render and press **Apply**.
 
-- an always-on web service on the *Starter* plan (about US$7/month), so scheduled campaigns fire on time;
-- a 1 GB disk (about US$0.25/month) that keeps your contacts and history safe across updates.
+> **Currently set to Render's free plan for testing.** The free app sleeps after about 15 minutes without visitors, so scheduled campaigns won't fire while it's asleep. Everything you enter (logins, contacts, campaigns) is erased whenever it restarts or redeploys. For real use, edit `render.yaml`: set `plan: starter` (about US$7/month) and uncomment the disk and `DATABASE_PATH` lines (about US$0.25/month for 1 GB).
 
 You don't need to set any keys or passwords. When the deploy finishes, open the `https://campaign-studio-xxxx.onrender.com` address Render shows you.
 

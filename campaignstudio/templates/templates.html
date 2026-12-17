@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}Templates{% endblock %}
+{% block content %}
+<div class="head"><h1>Message templates</h1>
+<div class="btns">
+  <form method="post" action="{{ url_for('main.templates_sync') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn">↻ Refresh from WhatsApp</button></form>
+  <a class="btn primary" href="{{ url_for('main.template_new') }}">+ New template</a>
+</div></div>
+<p class="muted">WhatsApp only lets businesses start conversations with templates Meta has approved. Write one here, Meta reviews it (usually minutes), and it becomes available for campaigns.</p>
+{% if not ready %}<div class="flash error">Connect WhatsApp in <a href="{{ url_for('main.settings') }}">Settings</a> first.</div>{% endif %}
+<div class="cards">
+{% for t in items %}
+<div class="card tpl">
+  <div class="head"><b>{{ t.name }}</b><span class="st {{ t.status|lower }}">{{ t.status|lower }}</span></div>
+  <small class="muted">{{ t.category|lower }} · {{ t.language }}</small>
+  {% with p = t.preview %}{% include "_bubble.html" %}{% endwith %}
+</div>
+{% else %}<p class="muted">No templates yet.</p>{% endfor %}
+</div>
+{% endblock %}

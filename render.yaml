@@ -1,0 +1,24 @@
+# One-click deploy on Render: https://render.com/deploy?repo=https://github.com/mdsoumikaswad-netizen/Whatsapp-Marketing
+services:
+  - type: web
+    name: campaign-studio
+    runtime: python
+    plan: starter            # always-on; needed so scheduled campaigns fire and the disk can be attached
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn -c gunicorn.conf.py wsgi:app
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_PATH
+        value: /var/data/campaigns.db
+      - key: COOKIE_SECURE
+        value: "true"
+    disk:
+      name: campaign-data
+      mountPath: /var/data
+      sizeGB: 1

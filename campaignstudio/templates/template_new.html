@@ -1,0 +1,34 @@
+{% extends "base.html" %}{% block title %}New template{% endblock %}
+{% block content %}
+<div class="head"><h1>New template</h1></div>
+<div class="grid2">
+<section class="card">
+<form method="post" id="tf">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Template name <small>(internal, e.g. winter_offer)</small><input name="name" value="{{ form.name }}" required></label>
+  <div class="row">
+    <label>Category<select name="category">
+      <option value="MARKETING" {{ 'selected' if form.category!='UTILITY' }}>Marketing (offers, launches, news)</option>
+      <option value="UTILITY" {{ 'selected' if form.category=='UTILITY' }}>Utility (order/appointment updates)</option></select></label>
+    <label>Language<select name="language">
+      {% for code, label in [('en','English'),('en_US','English (US)'),('en_GB','English (UK)'),('bn','Bengali'),('hi','Hindi'),('ar','Arabic'),('ur','Urdu')] %}
+      <option value="{{ code }}" {{ 'selected' if form.language==code }}>{{ label }}</option>{% endfor %}</select></label>
+  </div>
+  <label>Header <small>(optional, bold first line, max 60)</small><input name="header" maxlength="60" value="{{ form.header }}" data-p="h"></label>
+  <label>Message <small>Use {{ '{{1}}' }} for the customer's name, {{ '{{2}}' }} for another personalised value.</small>
+    <textarea name="body" rows="7" maxlength="1024" required data-p="b">{{ form.body or 'Hi {{1}}, our winter collection is here! Get 15% off this week at any outlet.' }}</textarea></label>
+  <label>Example values for Meta's reviewer <small>(separate with |, e.g. Ayesha|15%)</small><input name="examples" value="{{ form.examples or 'Ayesha' }}"></label>
+  <label>Footer <small>(optional, max 60)</small><input name="footer" maxlength="60" value="{{ form.footer or 'Reply STOP to unsubscribe' }}" data-p="f"></label>
+  <label class="check"><input type="checkbox" name="stop_button" value="yes" {{ 'checked' if form.stop_button!='no' }} data-p="s"> Add a “Stop promotions” button (recommended — tapping it unsubscribes the customer automatically)</label>
+  <button class="btn primary">Submit to Meta for approval</button>
+</form>
+</section>
+<section class="card"><h2>Preview</h2><div class="phone"><div class="bubble" id="pv"><b id="ph"></b><div class="body" id="pb"></div><small class="muted" id="pf"></small><div class="wabtn" id="ps">Stop promotions</div></div></div>
+<p class="muted small">Tips that help approval: say who you are, keep it clear and specific, no ALL-CAPS or misleading claims, and don't start or end with a placeholder.</p></section>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+const f=document.getElementById('tf');
+function up(){ph.textContent=f.header.value;pb.textContent=f.body.value;pf.textContent=f.footer.value;ps.style.display=f.stop_button.checked?'':'none';}
+f.addEventListener('input',up);up();
+</script>{% endblock %}

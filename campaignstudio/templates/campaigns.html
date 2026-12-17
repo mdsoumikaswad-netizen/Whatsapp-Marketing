@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Campaigns{% endblock %}
+{% block content %}
+<div class="head"><h1>Campaigns</h1><a class="btn primary" href="{{ url_for('main.campaign_new') }}">+ New campaign</a></div>
+<section class="card"><div class="tablewrap"><table>
+<thead><tr><th>Name</th><th>Status</th><th>When</th><th>Recipients</th><th>Delivered</th><th>Read</th><th>Failed</th></tr></thead><tbody>
+{% for c in rows %}
+<tr><td><a href="{{ url_for('main.campaign_detail', campaign_id=c.id) }}">{{ c.name }}</a><br><small class="muted">{{ c.template_name }}{% if c.audience_tag %} · {{ c.audience_tag }}{% endif %}</small></td>
+<td><span class="st {{ c.status }}">{{ c.status }}</span></td>
+<td>{{ c.scheduled_at|local(g.company.timezone) }}</td><td>{{ c.total }}</td>
+<td>{{ c.delivered }}</td><td>{{ c.read }}</td><td>{{ c.failed }}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">No campaigns yet.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

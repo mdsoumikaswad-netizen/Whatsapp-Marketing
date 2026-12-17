@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="head"><h1>Settings · {{ c.name }}</h1></div>
+<section class="card">
+  <h2>1. Connect WhatsApp {% if has_token and c.phone_number_id and c.waba_id %}<span class="pill ok">connected</span>{% endif %}</h2>
+  <details {{ 'open' if not has_token }}><summary>Where do I find these? (one-time, about 15 minutes)</summary>
+  <ol class="howto">
+    <li>Go to <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com/apps</a> → <b>Create app</b> → choose <b>Business</b> type → pick your verified Business portfolio → add the <b>WhatsApp</b> product.</li>
+    <li>In <b>WhatsApp → API Setup</b>, add your business phone number (one that is <i>not</i> already used in the WhatsApp app) and verify it by SMS.</li>
+    <li>Copy the <b>Phone number ID</b> and <b>WhatsApp Business Account ID</b> shown on that page into the boxes below.</li>
+    <li>For a token that doesn't expire: <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noopener">Business settings → System users</a> → Add (Admin) → <b>Assign assets</b>: your app and WhatsApp account with full control → <b>Generate token</b> with permissions <code>whatsapp_business_messaging</code> and <code>whatsapp_business_management</code>, expiry <b>Never</b>. Paste it below.</li>
+    <li>Add a payment method in WhatsApp Manager so marketing messages can be delivered beyond the free tier.</li>
+  </ol></details>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="section" value="whatsapp">
+    <div class="row">
+      <label>Phone number ID<input name="phone_number_id" value="{{ c.phone_number_id }}" inputmode="numeric"></label>
+      <label>WhatsApp Business Account ID<input name="waba_id" value="{{ c.waba_id }}" inputmode="numeric"></label>
+    </div>
+    <label>Permanent access token <small>{{ '(saved — leave blank to keep it)' if has_token }}</small><input name="access_token" type="password" autocomplete="off" placeholder="{{ '••••••••••••' if has_token else 'EAAG…' }}"></label>
+    <details><summary class="small">Advanced</summary><label>Graph API version<input name="api_version" value="{{ c.api_version }}"></label></details>
+    <button class="btn primary">Save &amp; test connection</button>
+  </form>
+</section>
+
+<section class="card" id="webhook">
+  <h2>2. Delivery tracking &amp; auto-unsubscribe {% if webhook_seen %}<span class="pill ok">working</span>{% endif %}</h2>
+  <p class="muted">Lets WhatsApp tell this app when messages are delivered and read, and when someone replies STOP. Set it up once for all companies.</p>
+  {% if g.user.role == 'owner' %}
+  <ol class="howto">
+    <li>In your Meta app → <b>WhatsApp → Configuration → Webhook → Edit</b>, paste:<br>
+      Callback URL <code class="copy">{{ webhook_url }}</code><br>Verify token <code class="copy">{{ verify_token }}</code></li>
+    <li>Click <b>Verify and save</b>, then under <b>Webhook fields</b> subscribe to <b>messages</b>.</li>
+    <li>In <b>App settings → Basic</b>, click Show next to <b>App secret</b> and paste it here:</li>
+  </ol>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="section" value="webhook">
+    <input name="app_secret" type="password" autocomplete="off" placeholder="{{ 'App secret saved — paste to replace' if has_secret else 'App secret' }}">
+    <button class="btn">Save</button>
+  </form>
+  {% if webhook_seen %}<p class="muted small">Last event from WhatsApp: {{ webhook_seen|local(c.timezone) }}</p>{% endif %}
+  {% else %}<p class="muted">Ask the account owner to set this up.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Company preferences</h2>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="section" value="general">
+    <div class="row">
+      <label>Company name<input name="name" value="{{ c.name }}"></label>
+      <label>Default country code <small>(for numbers like 017…)</small><input name="country_code" value="{{ c.country_code }}" inputmode="numeric"></label>
+    </div>
+    <div class="row">
+      <label>Time zone<select name="timezone">{% for z in timezones %}<option {{ 'selected' if z==c.timezone }}>{{ z }}</option>{% endfor %}</select></label>
+      <label>Sending speed <small>(messages per second, 1–80)</small><input name="send_rate" type="number" min="1" max="80" value="{{ c.send_rate }}"></label>
+    </div>
+    <button class="btn">Save</button>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}<script>
+document.querySelectorAll('code.copy').forEach(c=>{c.title='Click to copy';c.onclick=()=>{navigator.clipboard.writeText(c.textContent);c.classList.add('copied');setTimeout(()=>c.classList.remove('copied'),1200)}});
+</script>{% endblock %}

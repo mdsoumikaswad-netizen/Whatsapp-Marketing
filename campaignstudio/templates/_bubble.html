@@ -1,0 +1,6 @@
+<div class="bubble">
+  {% if p.header %}<b>{{ p.header }}</b>{% endif %}
+  <div class="body">{{ p.body }}</div>
+  {% if p.footer %}<small class="muted">{{ p.footer }}</small>{% endif %}
+  {% for b in p.buttons %}<div class="wabtn">{{ b }}</div>{% endfor %}
+</div>

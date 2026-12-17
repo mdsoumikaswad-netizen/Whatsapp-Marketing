@@ -1,0 +1,58 @@
+{% extends "base.html" %}{% block title %}Contacts{% endblock %}
+{% block content %}
+<div class="head"><h1>Contacts <span class="pill">{{ total }}</span></h1>
+  <div><a class="btn" href="{{ url_for('main.contacts_export') }}">Download all</a></div></div>
+<div class="grid2">
+<section class="card">
+  <h2>Upload a list</h2>
+  <p class="muted">CSV or Excel. Needs a <b>phone</b> column; <b>name</b> and <b>tags</b> are optional. Local numbers like 01712345678 are fine. <a href="{{ url_for('main.contacts_sample') }}">Download a sample file</a>.</p>
+  <form method="post" action="{{ url_for('main.contact_import') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="file" name="file" accept=".csv,.xlsx,.xlsm,text/csv" required>
+    <label>Add a group tag to everyone in this file <small>(optional, e.g. dermatologists, dhaka)</small><input name="tags"></label>
+    <label>How did these people agree to hear from you?<input name="consent_source" placeholder="e.g. Signed up at clinic, website form"></label>
+    <label class="check"><input type="checkbox" name="consent" value="yes" required> Everyone in this file agreed to receive WhatsApp marketing from {{ g.company.name }}.</label>
+    <button class="btn primary">Upload</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Add one contact</h2>
+  <form method="post" action="{{ url_for('main.contact_add') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row"><label>Name<input name="name"></label><label>WhatsApp number<input name="phone" required placeholder="01712345678"></label></div>
+    <label>Tags <small>(comma separated)</small><input name="tags"></label>
+    <label class="check"><input type="checkbox" name="consent" value="yes" required> This person agreed to receive WhatsApp marketing.</label>
+    <button class="btn">Add contact</button>
+  </form>
+</section>
+</div>
+<section class="card">
+  <form class="filters" method="get">
+    <input name="q" value="{{ q }}" placeholder="Search name or number">
+    <select name="tag"><option value="">All groups</option>{% for t in tags %}<option {{ 'selected' if t==tag }}>{{ t }}</option>{% endfor %}</select>
+    <select name="state">
+      <option value="active" {{ 'selected' if state=='active' }}>Subscribed</option>
+      <option value="optedout" {{ 'selected' if state=='optedout' }}>Unsubscribed</option>
+      <option value="all" {{ 'selected' if state=='all' }}>Everyone</option>
+    </select>
+    <button class="btn">Filter</button>
+  </form>
+  <div class="tablewrap"><table><thead><tr><th>Name</th><th>Number</th><th>Groups</th><th>Consent</th><th></th></tr></thead><tbody>
+  {% for r in rows %}
+  <tr class="{{ 'dim' if not r.opted_in }}"><td>{{ r.name }}</td><td>+{{ r.phone }}</td>
+  <td>{% for t in r.tags.split(',') if t %}<span class="tag">{{ t }}</span>{% endfor %}</td>
+  <td><small>{{ r.consent_source }}<br>{{ r.consent_at|local(g.company.timezone, '%d %b %Y') }}</small></td>
+  <td class="actions">
+    {% if r.opted_in %}<form method="post" action="{{ url_for('main.contact_optout', contact_id=r.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="link">Unsubscribe</button></form>
+    {% else %}<span class="muted">Unsubscribed {{ r.opted_out_at|local(g.company.timezone, '%d %b') }}</span>{% endif %}
+    {% if g.user.role in ('owner','admin') %}<form method="post" action="{{ url_for('main.contact_delete', contact_id=r.id) }}" onsubmit="return confirm('Delete this contact and their message history?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="link danger">Delete</button></form>{% endif %}
+  </td></tr>
+  {% else %}<tr><td colspan="5" class="muted">No contacts here yet.</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if total > 100 %}<div class="pager">
+    {% if page > 1 %}<a href="?q={{ q }}&tag={{ tag }}&state={{ state }}&page={{ page-1 }}">← Previous</a>{% endif %}
+    <span>Page {{ page }} of {{ ((total + 99) // 100) }}</span>
+    {% if page*100 < total %}<a href="?q={{ q }}&tag={{ tag }}&state={{ state }}&page={{ page+1 }}">Next →</a>{% endif %}
+  </div>{% endif %}
+</section>
+{% endblock %}

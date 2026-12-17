@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Welcome{% endblock %}{% block mainclass %}auth{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h1><span class="logo big"></span>Welcome to Campaign Studio</h1>
+  <p class="muted">Create the owner account. You can add more companies and team members later.</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Your name<input name="name" required autocomplete="name"></label>
+    <label>Email<input name="email" type="email" required autocomplete="email"></label>
+    <label>Password <small>(10+ characters)</small><input name="password" type="password" minlength="10" required autocomplete="new-password"></label>
+    <label>First company name<input name="company" required placeholder="e.g. The Remedist"></label>
+    <button class="btn primary wide">Create account</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}Companies{% endblock %}
+{% block content %}
+<div class="head"><h1>Companies</h1></div>
+<p class="muted">Each company has its own contacts, templates, campaigns and team. Switch between them with the selector at the top.</p>
+<div class="grid2 wide-left">
+<section class="card"><table><thead><tr><th>Company</th><th>WhatsApp</th><th>Subscribed contacts</th><th>Campaigns</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.name }}</td><td>{% if r.access_token_enc and r.phone_number_id %}<span class="pill ok">connected</span>{% else %}<span class="pill">not connected</span>{% endif %}</td><td>{{ r.contacts }}</td><td>{{ r.campaigns }}</td></tr>{% endfor %}
+</tbody></table></section>
+<section class="card"><h2>Add a company</h2>
+<form method="post" action="{{ url_for('main.company_add') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Company name<input name="name" required></label>
+  <label>WhatsApp number<select name="copy_whatsapp_from"><option value="">Connect its own number later</option>
+  {% for r in rows if r.access_token_enc %}<option value="{{ r.id }}">Use the same number as {{ r.name }}</option>{% endfor %}</select></label>
+  <p class="muted small">Sharing one number is fine, but customers see that number's display name, so templates should say which brand the message is from.</p>
+  <button class="btn primary">Create</button>
+</form></section>
+</div>
+{% endblock %}

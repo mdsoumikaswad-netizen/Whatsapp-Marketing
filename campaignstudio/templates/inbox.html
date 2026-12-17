@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}Inbox{% endblock %}
+{% block content %}
+<div class="head"><h1>Inbox</h1></div>
+<p class="muted">Replies from customers. Anyone who replies STOP, “Stop promotions” or বন্ধ is unsubscribed automatically; START subscribes them again.</p>
+<div class="grid2 inbox">
+<section class="card threads">
+  {% for t in threads %}
+  <a class="thread {{ 'on' if t.phone==phone }}" href="?phone={{ t.phone }}"><b>{{ t.name or ('+' ~ t.phone) }}</b>{% if t.opted_in == 0 %} <span class="tag">unsubscribed</span>{% endif %}
+  <small class="muted">{{ t.last_at|local(g.company.timezone, '%d %b %I:%M %p') }}</small><span class="snip">{{ t.last_body }}</span></a>
+  {% else %}<p class="muted">No replies yet. They appear here once delivery tracking (webhook) is set up.</p>{% endfor %}
+</section>
+<section class="card convo">
+  {% if phone %}
+  <h2>+{{ phone }}</h2>
+  <div class="msgs">{% for m in convo %}<div class="msg {{ m.direction }}">{{ m.body }}<small>{{ m.created_at|local(g.company.timezone, '%d %b %I:%M %p') }}</small></div>{% endfor %}</div>
+  {% if window_open %}
+  <form method="post" action="{{ url_for('main.inbox_reply') }}" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="phone" value="{{ phone }}"><input name="body" placeholder="Type a reply…" required autocomplete="off"><button class="btn primary">Send</button></form>
+  {% else %}<p class="muted small">WhatsApp allows free-text replies only within 24 hours of the customer's last message.</p>{% endif %}
+  {% else %}<p class="muted">Pick a conversation.</p>{% endif %}
+</section>
+</div>
+{% endblock %}

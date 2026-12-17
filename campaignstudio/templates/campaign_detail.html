@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block title %}{{ camp.name }}{% endblock %}
+{% block content %}
+<div class="head"><h1>{{ camp.name }} <span class="st {{ camp.status }}" id="cst">{{ camp.status }}</span></h1>
+<div class="btns">
+  {% for action, label, states in [('pause','Pause',['sending','scheduled']),('resume','Resume',['paused']),('cancel','Cancel',['sending','scheduled','paused'])] %}
+    {% if camp.status in states %}<form method="post" action="{{ url_for('main.campaign_action', campaign_id=camp.id) }}" {% if action=='cancel' %}onsubmit="return confirm('Cancel? Messages not yet sent will be skipped.')"{% endif %}><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" name="action" value="{{ action }}">{{ label }}</button></form>{% endif %}
+  {% endfor %}
+  {% if counts.get('failed') and camp.status in ('completed','paused','cancelled') %}<form method="post" action="{{ url_for('main.campaign_action', campaign_id=camp.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" name="action" value="retry_failed">Retry failed</button></form>{% endif %}
+  <a class="btn" href="{{ url_for('main.campaign_export', campaign_id=camp.id) }}">Download report</a>
+</div></div>
+{% if camp.error %}<div class="flash error">{{ camp.error }}</div>{% endif %}
+<p class="muted">Template <b>{{ template.name }}</b> · Audience: {{ camp.audience_tag or 'all subscribed contacts' }} ·
+{% if camp.status=='scheduled' %}Starts {{ camp.scheduled_at|local(g.company.timezone) }}{% else %}Started {{ camp.started_at|local(g.company.timezone) }}{% endif %}
+{% if camp.finished_at %} · Finished {{ camp.finished_at|local(g.company.timezone) }}{% endif %}</p>
+{% set sent = counts.get('accepted',0)+counts.get('sent',0)+counts.get('delivered',0)+counts.get('read',0) %}
+<div class="stats" id="stats">
+  <div class="stat"><b data-k="queued">{{ counts.get('queued',0) }}</b><span>Waiting</span></div>
+  <div class="stat"><b data-k="sentall">{{ sent }}</b><span>Sent</span></div>
+  <div class="stat"><b data-k="deliv">{{ counts.get('delivered',0)+counts.get('read',0) }}</b><span>Delivered</span></div>
+  <div class="stat"><b data-k="read">{{ counts.get('read',0) }}</b><span>Read</span></div>
+  <div class="stat"><b data-k="failed">{{ counts.get('failed',0) }}</b><span>Failed</span></div>
+  <div class="stat"><b data-k="skipped">{{ counts.get('skipped',0) }}</b><span>Skipped</span></div>
+</div>
+<div class="grid2 wide-left">
+<section class="card">
+  <form class="filters" method="get"><select name="status" onchange="this.form.submit()"><option value="">All recipients</option>
+  {% for s in ['queued','accepted','sent','delivered','read','failed','skipped'] %}<option {{ 'selected' if s==status_filter }}>{{ s }}</option>{% endfor %}</select></form>
+  <div class="tablewrap"><table><thead><tr><th>Name</th><th>Number</th><th>Status</th><th>Note</th></tr></thead><tbody>
+  {% for m in logs %}<tr><td>{{ m.name }}</td><td>+{{ m.phone }}</td><td><span class="st {{ m.status }}">{{ m.status }}</span></td><td><small>{{ m.error }}</small></td></tr>
+  {% else %}<tr><td colspan="4" class="muted">{% if camp.status=='scheduled' %}Recipients are picked when the campaign starts.{% else %}Nothing here.{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if logs|length == 500 %}<p class="muted small">Showing first 500. Download the report for everyone.</p>{% endif %}
+</section>
+<section class="card"><h2>Message</h2><div class="phone">{% with p = preview %}{% include "_bubble.html" %}{% endwith %}</div>
+<p class="muted small">“Sent” means WhatsApp accepted it. “Delivered” and “Read” appear when delivery tracking (webhook) is set up in Settings.</p></section>
+</div>
+{% endblock %}
+{% block scripts %}{% if camp.status in ('sending','scheduled') %}<script>
+setInterval(async()=>{const r=await fetch('{{ url_for('main.campaign_progress', campaign_id=camp.id) }}');if(!r.ok)return;const d=await r.json(),c=d.counts,g=k=>c[k]||0;
+const v={queued:g('queued'),sentall:g('accepted')+g('sent')+g('delivered')+g('read'),deliv:g('delivered')+g('read'),read:g('read'),failed:g('failed'),skipped:g('skipped')};
+for(const k in v){const el=document.querySelector(`[data-k="${k}"]`);if(el)el.textContent=v[k]}
+const s=document.getElementById('cst');if(s.textContent!==d.status){location.reload()}},4000);
+</script>{% endif %}{% endblock %}

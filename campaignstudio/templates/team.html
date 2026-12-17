@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block title %}Team{% endblock %}
+{% block content %}
+<div class="head"><h1>Team</h1></div>
+<div class="grid2 wide-left">
+<section class="card"><div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Company</th><th></th></tr></thead><tbody>
+{% for u in users %}<tr><td>{{ u.name }}</td><td>{{ u.email }}</td><td>{{ u.role }}</td><td>{{ u.company_name or 'All companies' }}</td>
+<td>{% if u.role != 'owner' and u.id != g.user.id %}<form method="post" action="{{ url_for('main.team_delete', user_id=u.id) }}" onsubmit="return confirm('Remove {{ u.name }}?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="link danger">Remove</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="muted small"><b>Admin</b>: everything for their company, including Settings. <b>Staff</b>: contacts, templates, campaigns and inbox only.</p></section>
+<section class="card"><h2>Add a person</h2>
+<form method="post" action="{{ url_for('main.team_add') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Name<input name="name" required></label>
+  <label>Email<input name="email" type="email" required></label>
+  <label>Temporary password <small>(10+ characters)</small><input name="password" minlength="10" required autocomplete="new-password"></label>
+  <div class="row"><label>Role<select name="role"><option value="staff">Staff</option><option value="admin">Admin</option></select></label>
+  {% if g.user.role == 'owner' %}<label>Company<select name="company_id">{% for co in g.companies %}<option value="{{ co.id }}" {{ 'selected' if co.id==g.company.id }}>{{ co.name }}</option>{% endfor %}</select></label>{% endif %}</div>
+  <button class="btn primary">Add</button>
+</form>
+<h2>Change my password</h2>
+<form method="post" action="{{ url_for('main.change_password') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Current password<input name="current" type="password" required autocomplete="current-password"></label>
+  <label>New password<input name="new" type="password" minlength="10" required autocomplete="new-password"></label>
+  <button class="btn">Change password</button>
+</form></section>
+</div>
+{% endblock %}

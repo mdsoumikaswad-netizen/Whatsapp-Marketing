@@ -1,0 +1,68 @@
+{% extends "base.html" %}{% block title %}New campaign{% endblock %}
+{% block content %}
+<div class="head"><h1>New campaign</h1></div>
+<form method="post" id="cf">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<div class="grid2">
+<section class="card">
+  <label>Campaign name <small>(only you see this)</small><input name="name" value="{{ form.name }}" required placeholder="e.g. December skincare offer"></label>
+  <label>Message template
+    <select name="template_id" id="tpl" required>
+      <option value="">Choose an approved template…</option>
+      {% for t in templates %}<option value="{{ t.id }}" {{ 'selected' if form.template_id|string == t.id|string }}>{{ t.name }} ({{ t.language }})</option>{% endfor %}
+    </select></label>
+  {% if not templates %}<p class="muted">No approved templates yet — <a href="{{ url_for('main.template_new') }}">create one</a> or <a href="{{ url_for('main.templates') }}">refresh</a>.</p>{% endif %}
+  <div id="slots"></div>
+  <label>Send to
+    <select name="audience_tag">
+      <option value="">All subscribed contacts ({{ counts[''] }})</option>
+      {% for t in tags %}<option value="{{ t }}" {{ 'selected' if form.audience_tag==t }}>Group: {{ t }} ({{ counts[t] }})</option>{% endfor %}
+    </select></label>
+  <fieldset class="when"><legend>When</legend>
+    <label class="check"><input type="radio" name="when" value="now" {{ 'checked' if form.when!='later' }}> Send now</label>
+    <label class="check"><input type="radio" name="when" value="later" {{ 'checked' if form.when=='later' }}> Schedule for
+      <input type="datetime-local" name="scheduled_at" value="{{ form.scheduled_at }}"> <small class="muted">({{ g.company.timezone }})</small></label>
+  </fieldset>
+  <div class="btns"><button class="btn primary" name="action" value="send" onclick="return confirm('Send this campaign to the selected contacts?')">Start campaign</button></div>
+</section>
+<section class="card">
+  <h2>Preview</h2>
+  <div class="phone"><div class="bubble"><b id="ph"></b><div class="body" id="pb">Choose a template to see it here.</div><small class="muted" id="pf"></small><div id="pbtn"></div></div></div>
+  <h3>Send yourself a test first</h3>
+  <div class="row"><input name="test_phone" value="{{ form.test_phone }}" placeholder="Your WhatsApp number"><button class="btn" name="action" value="test" formnovalidate>Send test</button></div>
+  <p class="muted small">Personalised parts use your own name in the test.</p>
+</section>
+</div>
+</form>
+<script id="tpldata" type="application/json">{{ templates|tojson }}</script>
+<script id="formdata" type="application/json">{{ form|tojson }}</script>
+{% endblock %}
+{% block scripts %}<script>
+const T=JSON.parse(document.getElementById('tpldata').textContent), F=JSON.parse(document.getElementById('formdata').textContent);
+const sel=document.getElementById('tpl'), box=document.getElementById('slots');
+const SRC=[['name','Customer name'],['first_name','Customer first name'],['phone','Customer number'],['text','Fixed text…']];
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function render(){
+  const t=T.find(x=>String(x.id)===sel.value); box.innerHTML='';
+  if(!t){pb.textContent='Choose a template to see it here.';ph.textContent='';pf.textContent='';pbtn.innerHTML='';return}
+  t.slots.forEach((s,i)=>{
+    const d=document.createElement('div'); d.className='slot';
+    if(s.kind==='media'){d.innerHTML=`<label>${esc(s.label)} <small>(public https link)</small><input name="header_media_url" value="${esc(F.header_media_url)}" placeholder="https://…/offer.jpg"></label>`;}
+    else{const k=s.key, cur=F['src__'+k]||(i===0&&k.startsWith('body')?'name':'text');
+      d.innerHTML=`<label>${esc(s.label)}<div class="row"><select name="src__${k}">${SRC.map(([v,l])=>`<option value="${v}" ${v===cur?'selected':''}>${l}</option>`).join('')}</select><input name="val__${k}" value="${esc(F['val__'+k])}" placeholder="Text for everyone"></div></label>`;}
+    box.appendChild(d);
+  });
+  box.querySelectorAll('select').forEach(s=>{const inp=s.nextElementSibling;const f=()=>{inp.style.display=s.value==='text'?'':'none';preview()};s.onchange=f;f()});
+  box.querySelectorAll('input').forEach(i=>i.oninput=preview);
+  preview();
+}
+function val(k){const s=document.querySelector(`[name="src__${k}"]`),v=document.querySelector(`[name="val__${k}"]`);if(!s)return'';
+  return {name:'Ayesha Rahman',first_name:'Ayesha',phone:'+8801712345678'}[s.value]||v.value||'…'}
+function fill(txt,prefix){return (txt||'').replace(/\{\{\s*(\w+)\s*\}\}/g,(m,v)=>val(prefix+':'+v))}
+function preview(){const t=T.find(x=>String(x.id)===sel.value);if(!t)return;const p=t.preview;
+  const hc=(t.components_json?JSON.parse(t.components_json):[]).find(c=>c.type==='HEADER');
+  ph.textContent=hc&&hc.format==='TEXT'?fill(hc.text,'header'):p.header;
+  const bc=JSON.parse(t.components_json).find(c=>c.type==='BODY');pb.textContent=fill(bc?bc.text:p.body,'body');
+  pf.textContent=p.footer;pbtn.innerHTML=p.buttons.map(b=>`<div class="wabtn">${esc(b)}</div>`).join('');}
+sel.onchange=render; render();
+</script>{% endblock %}

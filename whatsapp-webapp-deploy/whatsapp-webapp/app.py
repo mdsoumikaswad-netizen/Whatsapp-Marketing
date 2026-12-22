@@ -154,6 +154,20 @@ def template_catalog():
     try:
         while True:
             response = requests.get(url,params=params,headers=graph_headers(),timeout=8)
+            if not response.ok:
+                try:
+                    payload = response.json()
+                except ValueError:
+                    payload = {}
+                error = payload.get('error') if isinstance(payload, dict) else None
+                code = error.get('code') if isinstance(error, dict) else None
+                subcode = error.get('error_subcode') if isinstance(error, dict) else None
+                logging.warning(
+                    'WhatsApp template request rejected: status=%d code=%s subcode=%s',
+                    response.status_code,
+                    code if type(code) is int else None,
+                    subcode if type(subcode) is int else None,
+                )
             response.raise_for_status()
             data = response.json()
             for item in data['data']:
@@ -173,7 +187,8 @@ def template_catalog():
             if not paging.get('next') or not after or after==params.get('after'):
                 break
             params['after'] = after
-    except (requests.RequestException,ValueError,TypeError,KeyError):
+    except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
+        logging.warning('WhatsApp template request failed: %s', type(exc).__name__)
         raise HTTPException(502,'Meta could not load approved templates. Check the account connection.')
     return options
 

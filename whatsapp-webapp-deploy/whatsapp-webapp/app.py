@@ -201,7 +201,8 @@ def list_templates(request: Request):
 
 @app.post('/campaigns/send')
 def send(request:Request,name:str=Form(...),template:str=Form(...),dry_run:str=Form('yes'),
-         confirm_live:bool=Form(False),submission:str=Form(...),csrf_token:str=Form(...)):
+         confirm_live:bool=Form(False),submission:str=Form(...),csrf_token:str=Form(...),
+         audience:str=Form('all'),recipient_numbers:str=Form(''),consent_source:str=Form('')):
     require(request)
     csrf(request,csrf_token)
     if not name.strip() or len(name)>100 or not re.fullmatch(r'[a-f0-9]{32}',submission):
@@ -209,6 +210,24 @@ def send(request:Request,name:str=Form(...),template:str=Form(...),dry_run:str=F
     if dry_run not in ('yes','no') or (dry_run=='no' and not confirm_live):
         raise HTTPException(400,'Confirm the live campaign first')
     dry = dry_run=='yes'
+    if audience not in ('all', 'pasted'):
+        raise HTTPException(400, 'Select a valid audience')
+    phones = []
+    source = consent_source.strip()
+    if audience == 'pasted':
+        if len(recipient_numbers) > 20000:
+            raise HTTPException(400, 'Paste up to 500 WhatsApp numbers')
+        raw_numbers = [value.strip() for value in re.split(r'[,;\r\n]+', recipient_numbers) if value.strip()]
+        if not 1 <= len(raw_numbers) <= 500 or not 1 <= len(source) <= 200:
+            raise HTTPException(400, 'Paste 1–500 numbers and enter how they opted in')
+        try:
+            normalized = []
+            for number in raw_numbers:
+                local = re.sub(r'[\s()\-]', '', number)
+                normalized.append(clean_phone('+88' + local if re.fullmatch(r'01\d{9}', local) else number))
+            phones = list(dict.fromkeys(normalized))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     with db() as c:
         existing = c.execute('SELECT campaign_id FROM submissions WHERE token=?',(submission,)).fetchone()
     if existing:
@@ -227,9 +246,29 @@ def send(request:Request,name:str=Form(...),template:str=Form(...),dry_run:str=F
         )
         campaign_id = cursor.lastrowid
         c.execute('INSERT INTO submissions VALUES(?,?)',(submission,campaign_id))
-        c.execute("""INSERT INTO messages(campaign_id,contact_id,status,sent_at)
-                     SELECT ?,id,?,? FROM contacts WHERE opted_in=1 ORDER BY id""",
-                  (campaign_id,'simulated' if dry else 'queued',now()))
+        message_status = 'simulated' if dry else 'queued'
+        recorded_at = now()
+        if audience == 'all':
+            c.execute("""INSERT INTO messages(campaign_id,contact_id,status,sent_at)
+                         SELECT ?,id,?,? FROM contacts WHERE opted_in=1 ORDER BY id""",
+                      (campaign_id, message_status, recorded_at))
+        else:
+            for phone in phones:
+                suppressed = c.execute('SELECT 1 FROM suppressions WHERE phone=?', (phone,)).fetchone()
+                contact = c.execute('SELECT id, opted_in FROM contacts WHERE phone=?', (phone,)).fetchone()
+                if suppressed or (contact and not contact['opted_in']):
+                    raise HTTPException(400, 'The pasted audience includes an opted-out number')
+                if not contact and selected['variable'] == 'name':
+                    raise HTTPException(400, 'Name-personalized templates require saved contacts with names')
+                if contact:
+                    contact_id = contact['id']
+                else:
+                    contact_id = c.execute(
+                        'INSERT INTO contacts(name,phone,consent_at,consent_source,created_at,opted_in) VALUES(?,?,?,?,?,?)',
+                        ('Direct recipient', phone, recorded_at, source, recorded_at, 1),
+                    ).lastrowid
+                c.execute('INSERT INTO messages(campaign_id,contact_id,status,sent_at) VALUES(?,?,?,?)',
+                          (campaign_id, contact_id, message_status, recorded_at))
     return redirect(f'/campaigns/{campaign_id}')
 
 
